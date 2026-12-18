@@ -10,3 +10,39 @@ its content and a 32-bit tag, and is checked by a CRC.
 
 - **Arduino path**: uses the core's EEPROM library.
 - **`NO_ARDUINO`+`HAL_AVR` path**: uses [BareMetalHAL](https://github.com/danmowehhuk/BareMetalHAL).
+
+## Usage
+
+```cpp
+#include <EepromRings.h>
+
+EepromRings eeprom;                           // rings start at address 0
+EepromRing* settings = eeprom.newRing(11, 4);   // 11 slots of 4-byte content
+EepromRing* history  = eeprom.newRing(30, 40);  // placed right after it
+
+void setup() {
+  eeprom.begin();                             // or begin(salt)
+  uint32_t value;
+  if (settings->read(&value)) {
+    // value holds the newest entry
+  }
+}
+
+void loop() {
+  eeprom.poll();                              // writes one byte when the EEPROM is ready
+  // ...
+  // settings->write(&value);                 // returns at once
+}
+```
+
+- `newRing()` returns `nullptr` if the ring doesn't fit or a parameter is
+  out of range. Make every ring before `begin()`.
+- A write goes into the ring's next slot, a byte per `poll()` (about
+  3.4 ms a byte), and can be read only once `isWriting()` turns false. A
+  write while one is in flight starts over with the new content.
+- Each entry is `[sequence number][content][CRC-32]`. A write cut short by
+  power loss fails its CRC, so `read()` returns the entry before it.
+- A **salt** passed to `begin()` is mixed into every entry's CRC. Entries
+  written under another salt can't be read, so the salt can tie the stored
+  entries to something else, such as a removable storage device's id. Call
+  `begin()` again to switch salts; it drops a write still in flight.

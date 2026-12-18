@@ -10,6 +10,7 @@
 
 
 
+EepromRings       KEYWORD1
 EepromRing        KEYWORD1
 
 
@@ -19,8 +20,10 @@ EepromRing        KEYWORD1
 
 #######################################
 
+newRing         KEYWORD2
+getUsedBytes    KEYWORD2
 begin           KEYWORD2
-read            KEYWORD2
-write           KEYWORD2
 poll            KEYWORD2
 isWriting       KEYWORD2
+read            KEYWORD2
+write           KEYWORD2
