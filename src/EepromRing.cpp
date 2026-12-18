@@ -45,8 +45,7 @@ bool EepromRing::write(const void* content) {
   if (!content || !_begun) {
     return false;
   }
-  uint32_t seq = _hasNewest ? _newestSeq + 1 : 0;
-  toLittleEndian(seq, _buffer);
+  toLittleEndian(getNextSeq(), _buffer);
   memcpy(_buffer + SEQ_SIZE, content, _contentSize);
   uint8_t crcOffset = getEntrySize() - CRC_SIZE;
   uint32_t crc = _saltCrc;
@@ -83,13 +82,11 @@ void EepromRing::begin(uint32_t saltCrc) {
   _writeIndex = 0;
   _hasNewest = false;
   for (uint8_t slot = 0; slot < _slots; slot++) {
-    if (isValidSlot(slot)) {
-      uint32_t seq = getSlotSeq(slot);
-      if (!_hasNewest || seq > _newestSeq) {
-        _hasNewest = true;
-        _newestSlot = slot;
-        _newestSeq = seq;
-      }
+    uint32_t seq = getValidSlotSeq(slot);
+    if (seq != ERASED_SEQ && (!_hasNewest || seq > _newestSeq)) {
+      _hasNewest = true;
+      _newestSlot = slot;
+      _newestSeq = seq;
     }
   }
 }
@@ -101,7 +98,7 @@ bool EepromRing::poll() {
     EepromAccess::update(toSlotAddress(slot) + _writeIndex, _buffer[_writeIndex]);
     _writeIndex++;
     if (_writeIndex == getEntrySize()) {
-      _newestSeq = _hasNewest ? _newestSeq + 1 : 0;
+      _newestSeq = getNextSeq();
       _newestSlot = slot;
       _hasNewest = true;
       _writing = false;
@@ -123,18 +120,27 @@ uint16_t EepromRing::toSlotAddress(uint8_t slot) const {
   return _start + static_cast<uint16_t>(slot) * getEntrySize();
 }
 
-bool EepromRing::isValidSlot(uint8_t slot) const {
+uint32_t EepromRing::getValidSlotSeq(uint8_t slot) const {
   uint16_t address = toSlotAddress(slot);
   uint8_t crcOffset = getEntrySize() - CRC_SIZE;
   uint32_t crc = _saltCrc;
+  uint32_t seq = 0;
   for (uint8_t i = 0; i < crcOffset; i++) {
-    crc = Crc32::update(crc, EepromAccess::read(address + i));
+    uint8_t value = EepromAccess::read(address + i);
+    crc = Crc32::update(crc, value);
+    if (i < SEQ_SIZE) {
+      seq |= static_cast<uint32_t>(value) << (8 * i);
+    }
   }
-  return Crc32::finish(crc) == readUint32(address + crcOffset) && getSlotSeq(slot) != ERASED_SEQ;
+  uint32_t result = ERASED_SEQ;
+  if (Crc32::finish(crc) == readUint32(address + crcOffset)) {
+    result = seq;
+  }
+  return result;
 }
 
-uint32_t EepromRing::getSlotSeq(uint8_t slot) const {
-  return readUint32(toSlotAddress(slot));
+uint32_t EepromRing::getNextSeq() const {
+  return _hasNewest ? _newestSeq + 1 : 0;
 }
 
 uint8_t EepromRing::getNextSlot() const {

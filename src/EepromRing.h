@@ -85,13 +85,14 @@ class EepromRing {
     uint8_t getEntrySize() const;
     uint16_t toSlotAddress(uint8_t slot) const;
 
+    // Reads the slot's entry once, checking its CRC under the salt.
     // Params:
     //   slot - 0 to the slot count minus one
-    // Returns true if the slot's CRC matches under the salt and its sequence
-    // number isn't erased EEPROM's.
-    bool isValidSlot(uint8_t slot) const;
+    // Returns the entry's sequence number, or erased EEPROM's (0xFFFFFFFF,
+    // which no valid entry has) if the CRC doesn't match.
+    uint32_t getValidSlotSeq(uint8_t slot) const;
 
-    uint32_t getSlotSeq(uint8_t slot) const;
+    uint32_t getNextSeq() const;
     uint8_t getNextSlot() const;
 };
 
