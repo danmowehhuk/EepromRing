@@ -38,12 +38,55 @@ class EepromRing {
   private:
     friend class EepromRings;
 
+    // The sequence number and the CRC around an entry's content.
+    static const uint8_t ENTRY_OVERHEAD = 2 * sizeof(uint32_t);
+
+    // No default member initializers, so the constructor stays trivial;
+    // setUp() sets every field.
+    uint16_t _start;
+    uint8_t _slots;
+    uint8_t _contentSize;
+    uint8_t* _buffer;
+    EepromRing* _next;
+    uint32_t _saltCrc;
+    bool _begun;
+    bool _hasNewest;
+    uint8_t _newestSlot;
+    uint32_t _newestSeq;
+    uint8_t _writeIndex;
+    bool _writing;
+
     // Trivial, so new EepromRing writes nothing before EepromRings checks
     // the pointer: avr-g++ doesn't check a new-expression for null.
     EepromRing() = default;
 
     // Private, so only the EepromRings that owns the ring deletes it.
     ~EepromRing() = default;
+
+    // Params:
+    //   start       - the first slot's address
+    //   slots       - how many slots
+    //   contentSize - each entry's content size
+    //   buffer      - getEntrySize() bytes for the entry being written
+    void setUp(uint16_t start, uint8_t slots, uint8_t contentSize, uint8_t* buffer);
+
+    // Finds the newest valid entry under the salt and drops any write in
+    // flight.
+    // Params:
+    //   saltCrc - the CRC state after the salt's bytes
+    void begin(uint32_t saltCrc);
+
+    uint8_t getEntrySize() const;
+    uint16_t toSlotAddress(uint8_t slot) const;
+
+    // Params:
+    //   slot - 0 to the slot count minus one
+    // Returns true if the slot's CRC matches under the salt and its sequence
+    // number isn't erased EEPROM's.
+    bool isValidSlot(uint8_t slot) const;
+
+    uint32_t getSlotSeq(uint8_t slot) const;
+    uint8_t getNextSlot() const;
 };
 
 #endif

@@ -12,8 +12,8 @@
 // The rings live as long as the EepromRings that made them.
 class EepromRings {
   public:
-    // An entry's size, content plus 8 bytes, fits in a uint8_t.
-    static const uint8_t MAX_CONTENT_SIZE = 247;
+    // So an entry's size, content plus its overhead, fits in a uint8_t.
+    static const uint8_t MAX_CONTENT_SIZE = 0xFF - EepromRing::ENTRY_OVERHEAD;
 
     // Params:
     //   startAddress - where the first ring starts
@@ -53,6 +53,15 @@ class EepromRings {
 
     // Returns true while any ring's entry is still being written.
     bool isWriting() const;
+
+  private:
+    static const uint8_t MIN_SLOTS = 2;
+
+    uint16_t _startAddress;
+    uint16_t _usedBytes = 0;
+    EepromRing* _first = nullptr;
+    EepromRing* _last = nullptr;
+    bool _begun = false;
 };
 
 #endif
