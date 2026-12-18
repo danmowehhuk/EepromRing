@@ -26,7 +26,8 @@ class EepromRings {
     EepromRings(EepromRings&&) = delete;
     EepromRings& operator=(EepromRings&&) = delete;
 
-    // Places a ring right after the previous one.
+    // Places a ring right after the previous one. It takes
+    // slots * (contentSize + 8) bytes of EEPROM.
     // Params:
     //   slots       - at least 2; the ring lasts slots times longer than one
     //                 slot would
@@ -42,7 +43,8 @@ class EepromRings {
     // another salt to switch; that drops any write still in flight.
     // Params:
     //   salt - mixed into every entry's CRC, so entries written under
-    //          another salt can't be read; nullptr counts as ""
+    //          another salt can't be read; nullptr counts as "". Only read
+    //          during this call, so it needn't outlive it.
     void begin(const char* salt = "");
 
     // Writes the next byte of a ring's entry if the EEPROM is ready. Call it

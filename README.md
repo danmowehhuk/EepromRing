@@ -1,7 +1,7 @@
 # EepromRing
 
 A wear-leveling ring of fixed-size entries in AVR EEPROM. Each entry holds
-its content and a 32-bit tag, and is checked by a CRC.
+its content and a sequence number, and is checked by a CRC-32.
 
 - Each write goes to the next slot, so wear spreads over the whole ring.
 - A write cut short by power loss is ignored: reads return the entry
@@ -16,29 +16,36 @@ its content and a 32-bit tag, and is checked by a CRC.
 ```cpp
 #include <EepromRings.h>
 
-EepromRings eeprom;                           // rings start at address 0
-EepromRing* settings = eeprom.newRing(11, 4);   // 11 slots of 4-byte content
-EepromRing* history  = eeprom.newRing(30, 40);  // placed right after it
+EepromRings eeprom;                       // rings start at address 0
+EepromRing* settings = nullptr;
 
 void setup() {
-  eeprom.begin();                             // or begin(salt)
+  settings = eeprom.newRing(11, 4);       // 11 slots of 4-byte content
+  EepromRing* history = eeprom.newRing(30, 40);  // placed right after it
+  if (!settings || !history) {
+    // doesn't fit, or out of memory
+  }
+  eeprom.begin();                         // or begin(salt)
   uint32_t value;
-  if (settings->read(&value)) {
+  if (settings && settings->read(&value)) {
     // value holds the newest entry
   }
 }
 
 void loop() {
-  eeprom.poll();                              // writes one byte when the EEPROM is ready
+  eeprom.poll();                          // writes one byte when the EEPROM is ready
   // ...
-  // settings->write(&value);                 // returns at once
+  // settings->write(&value);             // returns at once
 }
 ```
 
 - `newRing()` returns `nullptr` if the ring doesn't fit or a parameter is
   out of range. Make every ring before `begin()`.
+- A ring takes `slots * (contentSize + 8)` bytes; `getUsedBytes()` says
+  where the rings end.
 - A write goes into the ring's next slot, a byte per `poll()` (about
-  3.4 ms a byte), and can be read only once `isWriting()` turns false. A
+  3.4 ms a byte). `read()` returns the previous entry until the new one's
+  last byte is written; `isWriting()` is false once every ring is done. A
   write while one is in flight starts over with the new content.
 - Each entry is `[sequence number][content][CRC-32]`. A write cut short by
   power loss fails its CRC, so `read()` returns the entry before it.
