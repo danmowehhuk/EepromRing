@@ -78,7 +78,8 @@ class EepromRing {
 
     // Writes the next byte of the entry in flight, if the EEPROM is ready.
     // The entry becomes the newest once its last byte is written.
-    void poll();
+    // Returns true if a byte was written.
+    bool poll();
 
     bool isWriting() const;
     uint8_t getEntrySize() const;

@@ -4,6 +4,9 @@
 
 using namespace eepromring;
 
+// Defined here too, so code that takes its address or a reference links.
+const uint8_t EepromRings::MAX_CONTENT_SIZE;
+
 EepromRings::EepromRings(uint16_t startAddress) : _startAddress(startAddress) {}
 
 EepromRings::~EepromRings() {
@@ -62,8 +65,17 @@ void EepromRings::begin(const char* salt) {
 }
 
 void EepromRings::poll() {
-  for (EepromRing* ring = _first; ring; ring = ring->_next) {
-    ring->poll();
+  EepromRing* start = _nextToPoll ? _nextToPoll : _first;
+  EepromRing* ring = start;
+  bool wrote = false;
+  bool lapped = !ring;
+  while (!wrote && !lapped) {
+    wrote = ring->poll();
+    ring = ring->_next ? ring->_next : _first;
+    lapped = ring == start;
+  }
+  if (wrote) {
+    _nextToPoll = ring;
   }
 }
 

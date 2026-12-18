@@ -94,7 +94,8 @@ void EepromRing::begin(uint32_t saltCrc) {
   }
 }
 
-void EepromRing::poll() {
+bool EepromRing::poll() {
+  bool wrote = false;
   if (_writing && EepromAccess::isReady()) {
     uint8_t slot = getNextSlot();
     EepromAccess::update(toSlotAddress(slot) + _writeIndex, _buffer[_writeIndex]);
@@ -105,7 +106,9 @@ void EepromRing::poll() {
       _hasNewest = true;
       _writing = false;
     }
+    wrote = true;
   }
+  return wrote;
 }
 
 bool EepromRing::isWriting() const {

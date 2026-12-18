@@ -66,6 +66,11 @@ void loop() {
 - EEPROM cells last about 100,000 writes. Each slot takes one write in
   every `slots` writes, so a ring lasts about `slots` × 100,000 writes.
   Size `slots` for how often you write and how long the ring must last.
+- A write that arrives while another is in flight restarts in the same
+  slot, rewriting the bytes that changed, and nothing is stored until a
+  write runs to the end. An entry takes about `(contentSize + 8)` × 3.4 ms,
+  so writes coming faster than that wear one slot, and if they never stop,
+  none is stored.
 - RAM: about 25 bytes per ring, with the heap's overhead, plus a buffer of one entry
   (`contentSize + 8` bytes), allocated by `newRing()`.
 
@@ -73,9 +78,11 @@ void loop() {
 
 - **Arduino**: install the library and include `EepromRings.h`. It uses
   the core's EEPROM library. AVR boards only.
-- **Bare AVR** (`-DNO_ARDUINO -DHAL_AVR`): compile `src/` with
-  [BareMetalHAL](https://github.com/danmowehhuk/BareMetalHAL)'s `src/` on
-  the include path. `examples/basic-avr/build.sh` shows a complete build.
+- **Bare AVR** (`-DNO_ARDUINO -DHAL_AVR`): compile and link this
+  library's `src/` and [BareMetalHAL](https://github.com/danmowehhuk/BareMetalHAL)'s
+  `src/avr/` (which provides `new` and `delete`), with BareMetalHAL's
+  `src/` on the include path. `examples/basic-avr/build.sh` shows a
+  complete build.
 
 ## Examples and tests
 

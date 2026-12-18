@@ -61,6 +61,8 @@ class EepromRings {
     uint16_t _usedBytes = 0;
     EepromRing* _first = nullptr;
     EepromRing* _last = nullptr;
+    // The ring poll() offers the next byte to first, so rings take turns.
+    EepromRing* _nextToPoll = nullptr;
     bool _begun = false;
 };
 

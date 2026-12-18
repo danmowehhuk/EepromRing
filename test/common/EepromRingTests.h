@@ -539,6 +539,29 @@ namespace {
     t->verify(readsAfterReboot(start, 2, 3), F("expected the last write after a reboot"));
   }
 
+  void testRingsTakeTurns(TestInvocation* t) {
+    t->setName(F("Rings take turns writing"));
+    fillRegion(BASE, 6 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* a = rings.newRing(3, 4);
+    EepromRing* b = rings.newRing(3, 4);
+    rings.begin();
+    uint32_t valueA = 10;
+    uint32_t valueB = 20;
+    t->verify(a && b && a->write(&valueA) && b->write(&valueB), F("both writes should start"));
+    pollBytes(rings, 4);
+    t->verify(!regionIs(BASE, ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("a should have written bytes"));
+    t->verify(!regionIs(BASE + 3 * ENTRY_SIZE_4, ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("b should have written bytes too"));
+    t->verify(finishWrites(rings), F("both writes should finish"));
+  }
+
+  void testMaxContentSizeHasAddress(TestInvocation* t) {
+    t->setName(F("MAX_CONTENT_SIZE can be bound to a reference"));
+    // A volatile pointer makes the compiler take the constant's address.
+    const uint8_t* volatile max = &EepromRings::MAX_CONTENT_SIZE;
+    t->verify(*max == 247, F("MAX_CONTENT_SIZE should be 247"));
+  }
+
   void runEepromRingTests() {
     TestFunction tests[] = {
       testBadConfigsRefused,
@@ -572,7 +595,9 @@ namespace {
       testBeginAgainWithOtherSalt,
       testBeginDropsWriteInFlight,
       testPollBeforeBeginHarmless,
-      testWriteRingEndingAtLastByte
+      testWriteRingEndingAtLastByte,
+      testRingsTakeTurns,
+      testMaxContentSizeHasAddress
     };
     runTestSuiteShowMem(tests);
   }
