@@ -1,0 +1,26 @@
+#######################################
+
+# Syntax Coloring Map For EepromRing
+
+#######################################
+
+# Class (KEYWORD1)
+
+#######################################
+
+
+
+EepromRing        KEYWORD1
+
+
+#######################################
+
+# Methods and Functions (KEYWORD2)
+
+#######################################
+
+begin           KEYWORD2
+read            KEYWORD2
+write           KEYWORD2
+poll            KEYWORD2
+isWriting       KEYWORD2
