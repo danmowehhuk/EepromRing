@@ -39,8 +39,12 @@ void loop() {
 }
 ```
 
-- `newRing()` returns `nullptr` if the ring doesn't fit or a parameter is
-  out of range. Make every ring before `begin()`.
+- `newRing()` takes at least 2 slots and 1 to `MAX_CONTENT_SIZE` (247)
+  bytes of content. It returns `nullptr` if a parameter is out of range,
+  the ring doesn't fit in EEPROM, `begin()` was already called, or memory
+  ran out. Make every ring before `begin()`.
+- The rings belong to the `EepromRings`: they live as long as it does,
+  and it deletes them.
 - A ring takes `slots * (contentSize + 8)` bytes; `getUsedBytes()` says
   where the rings end.
 - A write goes into the ring's next slot, a byte per `poll()` (about
@@ -53,3 +57,6 @@ void loop() {
   written under another salt can't be read, so the salt can tie the stored
   entries to something else, such as a removable storage device's id. Call
   `begin()` again to switch salts; it drops a write still in flight.
+- Entries don't record which ring wrote them. If you change the rings'
+  layout (their order, slots or content sizes), change the salt too, or a
+  ring may read an entry another ring wrote where its slots now sit.
