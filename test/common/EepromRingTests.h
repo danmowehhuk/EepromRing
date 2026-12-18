@@ -70,6 +70,47 @@ namespace {
     return ring && !ring->read(&content);
   }
 
+  // Polls until no ring is writing; returns false if that never happens.
+  bool finishWrites(EepromRings& rings) {
+    const uint32_t MAX_POLLS = 100000;
+    uint32_t polls = 0;
+    while (rings.isWriting() && polls < MAX_POLLS) {
+      rings.poll();
+      polls++;
+    }
+    return !rings.isWriting();
+  }
+
+  // Waits before each poll, so each writes exactly one byte.
+  void pollBytes(EepromRings& rings, uint8_t count) {
+    for (uint8_t i = 0; i < count; i++) {
+      waitUntilReady();
+      rings.poll();
+    }
+    waitUntilReady();
+  }
+
+  bool writeAndFinish(EepromRings& rings, EepromRing* ring, uint32_t value) {
+    return ring && ring->write(&value) && finishWrites(rings);
+  }
+
+  bool regionIs(uint16_t start, uint16_t length, uint8_t value) {
+    bool matches = true;
+    for (uint16_t i = 0; i < length && matches; i++) {
+      matches = EepromAccess::read(start + i) == value;
+    }
+    return matches;
+  }
+
+  // Returns true if the ring's newest entry, read after a reboot, holds
+  // value: a fresh EepromRings over the same layout.
+  bool readsAfterReboot(uint16_t start, uint8_t slots, uint32_t value) {
+    EepromRings rings(start);
+    EepromRing* ring = rings.newRing(slots, 4);
+    rings.begin();
+    return reads(ring, value);
+  }
+
   void testBadConfigsRefused(TestInvocation* t) {
     t->setName(F("Bad configs are refused"));
     EepromRings rings(BASE);
@@ -252,6 +293,252 @@ namespace {
     t->verify(reads(ring, 8), F("its last slot should read back"));
   }
 
+  void testWriteBeforeBeginRefused(TestInvocation* t) {
+    t->setName(F("write() before begin() is refused"));
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(2, 4);
+    uint32_t value = 1;
+    t->verify(ring && !ring->write(&value), F("write() before begin() should be refused"));
+    t->verify(!rings.isWriting(), F("nothing should be writing"));
+  }
+
+  void testWriteNullRefused(TestInvocation* t) {
+    t->setName(F("write(nullptr) is refused"));
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(2, 4);
+    rings.begin();
+    t->verify(ring && !ring->write(nullptr), F("write(nullptr) should be refused"));
+    t->verify(!rings.isWriting(), F("nothing should be writing"));
+  }
+
+  void testIsWritingUntilDone(TestInvocation* t) {
+    t->setName(F("isWriting() is true until the write is done"));
+    fillRegion(BASE, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(2, 4);
+    rings.begin();
+    t->verify(!rings.isWriting(), F("nothing should be writing before write()"));
+    uint32_t value = 1;
+    t->verify(ring && ring->write(&value), F("write() should be accepted"));
+    t->verify(rings.isWriting(), F("isWriting() should be true after write()"));
+    t->verify(finishWrites(rings), F("the write should finish"));
+  }
+
+  void testReadBackAfterReboot(TestInvocation* t) {
+    t->setName(F("A write reads back after a reboot"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(3, 4);
+      rings.begin();
+      t->verify(writeAndFinish(rings, ring, 42), F("the write should finish"));
+      t->verify(reads(ring, 42), F("expected 42 before the reboot"));
+    }
+    t->verify(readsAfterReboot(BASE, 3, 42), F("expected 42 after the reboot"));
+  }
+
+  void testNewestWrittenWins(TestInvocation* t) {
+    t->setName(F("The newest write wins"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin();
+    for (uint32_t value = 1; value <= 3; value++) {
+      t->verify(writeAndFinish(rings, ring, value), F("each write should finish"));
+    }
+    t->verify(reads(ring, 3), F("expected the last write"));
+  }
+
+  void testWrapsAround(TestInvocation* t) {
+    t->setName(F("The ring wraps around"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(3, 4);
+      rings.begin();
+      for (uint32_t value = 1; value <= 5; value++) {
+        t->verify(writeAndFinish(rings, ring, value), F("each write should finish"));
+      }
+      t->verify(reads(ring, 5), F("expected the last write"));
+    }
+    t->verify(readsAfterReboot(BASE, 3, 5), F("expected the last write after a reboot"));
+  }
+
+  void testTornWriteKeepsPrevious(TestInvocation* t) {
+    t->setName(F("A torn write keeps the entry before it"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(3, 4);
+      rings.begin();
+      t->verify(writeAndFinish(rings, ring, 7), F("the first write should finish"));
+      uint32_t value = 8;
+      t->verify(ring && ring->write(&value), F("the second write should start"));
+      pollBytes(rings, 5);
+    }
+    t->verify(readsAfterReboot(BASE, 3, 7), F("expected the entry before the torn one"));
+  }
+
+  void testTornSlotWrittenNext(TestInvocation* t) {
+    t->setName(F("A torn write's slot is written next"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(3, 4);
+      rings.begin();
+      writeAndFinish(rings, ring, 7);
+      uint32_t value = 8;
+      ring->write(&value);
+      pollBytes(rings, 5);
+    }
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin();
+    t->verify(writeAndFinish(rings, ring, 9), F("the write should finish"));
+    t->verify(reads(ring, 9), F("expected the new write"));
+    t->verify(regionIs(BASE + 2 * ENTRY_SIZE_4, ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("slot 2 should be untouched"));
+  }
+
+  void testErasedSeqSlotWrittenNext(TestInvocation* t) {
+    t->setName(F("An erased-seq entry's slot is written next"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    writeEntry(BASE, "", 1, 6);
+    writeEntry(BASE + ENTRY_SIZE_4, "", ERASED_SEQ, 7);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin();
+    t->verify(writeAndFinish(rings, ring, 8), F("the write should finish"));
+    t->verify(reads(ring, 8), F("expected the new write"));
+    t->verify(regionIs(BASE + 2 * ENTRY_SIZE_4, ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("slot 2 should be untouched"));
+  }
+
+  void testReadDuringWriteReturnsPrevious(TestInvocation* t) {
+    t->setName(F("read() during a write returns the previous entry"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin();
+    writeAndFinish(rings, ring, 1);
+    uint32_t value = 2;
+    t->verify(ring && ring->write(&value), F("the write should start"));
+    pollBytes(rings, 3);
+    t->verify(reads(ring, 1), F("expected the previous entry mid-write"));
+    t->verify(finishWrites(rings), F("the write should finish"));
+    t->verify(reads(ring, 2), F("expected the new entry once written"));
+  }
+
+  void testRestartedWriteKeepsOnlyNew(TestInvocation* t) {
+    t->setName(F("A restarted write keeps only the new content"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(3, 4);
+      rings.begin();
+      writeAndFinish(rings, ring, 1);
+      uint32_t value = 2;
+      ring->write(&value);
+      pollBytes(rings, 3);
+      value = 3;
+      t->verify(ring->write(&value), F("the restart should be accepted"));
+      t->verify(finishWrites(rings), F("the write should finish"));
+      t->verify(reads(ring, 3), F("expected the restarted content"));
+    }
+    t->verify(readsAfterReboot(BASE, 3, 3), F("expected the restarted content after a reboot"));
+    t->verify(regionIs(BASE + 2 * ENTRY_SIZE_4, ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("the restart should reuse the same slot"));
+  }
+
+  void testTwoRingsPolledTogether(TestInvocation* t) {
+    t->setName(F("Two rings polled together both finish"));
+    fillRegion(BASE, 6 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* a = rings.newRing(3, 4);
+    EepromRing* b = rings.newRing(3, 4);
+    rings.begin();
+    uint32_t valueA = 10;
+    uint32_t valueB = 20;
+    t->verify(a && b && a->write(&valueA) && b->write(&valueB), F("both writes should start"));
+    t->verify(finishWrites(rings), F("both writes should finish"));
+    t->verify(reads(a, 10) && reads(b, 20), F("each ring should read its own write"));
+    EepromRings rebooted(BASE);
+    EepromRing* a2 = rebooted.newRing(3, 4);
+    EepromRing* b2 = rebooted.newRing(3, 4);
+    rebooted.begin();
+    t->verify(reads(a2, 10) && reads(b2, 20), F("each ring should read its own write after a reboot"));
+  }
+
+  void testBeginAgainWithOtherSalt(TestInvocation* t) {
+    t->setName(F("begin() again switches salts"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin("A");
+    writeAndFinish(rings, ring, 1);
+    writeAndFinish(rings, ring, 2);
+    rings.begin("B");
+    t->verify(readsNothing(ring), F("salt B should read nothing yet"));
+    // With nothing under B, B's entry goes in slot 0, over A's older entry.
+    t->verify(writeAndFinish(rings, ring, 3), F("salt B's write should finish"));
+    rings.begin("A");
+    t->verify(reads(ring, 2), F("salt A should still read its newest entry"));
+    rings.begin("B");
+    t->verify(reads(ring, 3), F("salt B should read its own entry"));
+  }
+
+  void testBeginDropsWriteInFlight(TestInvocation* t) {
+    t->setName(F("begin() drops a write in flight"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin();
+    writeAndFinish(rings, ring, 1);
+    uint32_t value = 2;
+    ring->write(&value);
+    pollBytes(rings, 3);
+    rings.begin();
+    t->verify(!rings.isWriting(), F("begin() should drop the write"));
+    uint8_t before[ENTRY_SIZE_4];
+    for (uint8_t i = 0; i < ENTRY_SIZE_4; i++) {
+      before[i] = EepromAccess::read(BASE + ENTRY_SIZE_4 + i);
+    }
+    pollBytes(rings, 50);
+    bool unchanged = true;
+    for (uint8_t i = 0; i < ENTRY_SIZE_4 && unchanged; i++) {
+      unchanged = EepromAccess::read(BASE + ENTRY_SIZE_4 + i) == before[i];
+    }
+    t->verify(unchanged, F("a dropped write should write no more bytes"));
+    t->verify(reads(ring, 1), F("expected the entry before the dropped write"));
+  }
+
+  void testPollBeforeBeginHarmless(TestInvocation* t) {
+    t->setName(F("poll() before begin() does nothing"));
+    fillRegion(BASE, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings empty(BASE);
+    pollBytes(empty, 10);
+    t->verify(!empty.isWriting(), F("no rings: nothing should be writing"));
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(2, 4);
+    uint32_t value = 1;
+    t->verify(ring && !ring->write(&value), F("write() before begin() should be refused"));
+    pollBytes(rings, 10);
+    t->verify(!rings.isWriting(), F("not begun: nothing should be writing"));
+    t->verify(regionIs(BASE, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS), F("EEPROM should be untouched"));
+  }
+
+  void testWriteRingEndingAtLastByte(TestInvocation* t) {
+    t->setName(F("A ring at EEPROM's end wraps and reads back"));
+    uint16_t start = EepromAccess::getSize() - 2 * ENTRY_SIZE_4;
+    fillRegion(start, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    {
+      EepromRings rings(start);
+      EepromRing* ring = rings.newRing(2, 4);
+      rings.begin();
+      for (uint32_t value = 1; value <= 3; value++) {
+        t->verify(writeAndFinish(rings, ring, value), F("each write should finish"));
+      }
+    }
+    t->verify(readsAfterReboot(start, 2, 3), F("expected the last write after a reboot"));
+  }
+
   void runEepromRingTests() {
     TestFunction tests[] = {
       testBadConfigsRefused,
@@ -269,7 +556,23 @@ namespace {
       testAdjacentRingsApart,
       testNullContentRefused,
       testDefaultAndNullSaltMatch,
-      testRingEndingAtLastByte
+      testRingEndingAtLastByte,
+      testWriteBeforeBeginRefused,
+      testWriteNullRefused,
+      testIsWritingUntilDone,
+      testReadBackAfterReboot,
+      testNewestWrittenWins,
+      testWrapsAround,
+      testTornWriteKeepsPrevious,
+      testTornSlotWrittenNext,
+      testErasedSeqSlotWrittenNext,
+      testReadDuringWriteReturnsPrevious,
+      testRestartedWriteKeepsOnlyNew,
+      testTwoRingsPolledTogether,
+      testBeginAgainWithOtherSalt,
+      testBeginDropsWriteInFlight,
+      testPollBeforeBeginHarmless,
+      testWriteRingEndingAtLastByte
     };
     runTestSuiteShowMem(tests);
   }

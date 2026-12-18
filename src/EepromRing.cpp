@@ -1,4 +1,5 @@
 #include "EepromRing.h"
+#include <string.h>
 #include "eepromring/Crc32.h"
 #include "eepromring/EepromAccess.h"
 
@@ -10,6 +11,12 @@ namespace {
   const uint32_t ERASED_SEQ = 0xFFFFFFFF;
   const uint8_t SEQ_SIZE = sizeof(uint32_t);
   const uint8_t CRC_SIZE = sizeof(uint32_t);
+
+  void toLittleEndian(uint32_t value, uint8_t* bytes) {
+    for (uint8_t i = 0; i < sizeof(value); i++) {
+      bytes[i] = static_cast<uint8_t>(value >> (8 * i));
+    }
+  }
 
   // Reads a little-endian uint32_t.
   uint32_t readUint32(uint16_t address) {
@@ -34,8 +41,24 @@ bool EepromRing::read(void* content) const {
   return true;
 }
 
-bool EepromRing::write(const void* /* content */) {
-  return false;
+bool EepromRing::write(const void* content) {
+  if (!content || !_begun) {
+    return false;
+  }
+  uint32_t seq = _hasNewest ? _newestSeq + 1 : 0;
+  toLittleEndian(seq, _buffer);
+  memcpy(_buffer + SEQ_SIZE, content, _contentSize);
+  uint8_t crcOffset = getEntrySize() - CRC_SIZE;
+  uint32_t crc = _saltCrc;
+  for (uint8_t i = 0; i < crcOffset; i++) {
+    crc = Crc32::update(crc, _buffer[i]);
+  }
+  toLittleEndian(Crc32::finish(crc), _buffer + crcOffset);
+  // A write in flight starts over in the same slot, which stays invalid
+  // until this entry's CRC is written.
+  _writeIndex = 0;
+  _writing = true;
+  return true;
 }
 
 void EepromRing::setUp(uint16_t start, uint8_t slots, uint8_t contentSize, uint8_t* buffer) {
@@ -69,6 +92,24 @@ void EepromRing::begin(uint32_t saltCrc) {
       }
     }
   }
+}
+
+void EepromRing::poll() {
+  if (_writing && EepromAccess::isReady()) {
+    uint8_t slot = getNextSlot();
+    EepromAccess::update(toSlotAddress(slot) + _writeIndex, _buffer[_writeIndex]);
+    _writeIndex++;
+    if (_writeIndex == getEntrySize()) {
+      _newestSeq = _hasNewest ? _newestSeq + 1 : 0;
+      _newestSlot = slot;
+      _hasNewest = true;
+      _writing = false;
+    }
+  }
+}
+
+bool EepromRing::isWriting() const {
+  return _writing;
 }
 
 uint8_t EepromRing::getEntrySize() const {

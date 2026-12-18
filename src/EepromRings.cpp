@@ -61,8 +61,16 @@ void EepromRings::begin(const char* salt) {
   _begun = true;
 }
 
-void EepromRings::poll() {}
+void EepromRings::poll() {
+  for (EepromRing* ring = _first; ring; ring = ring->_next) {
+    ring->poll();
+  }
+}
 
 bool EepromRings::isWriting() const {
-  return false;
+  bool writing = false;
+  for (EepromRing* ring = _first; ring && !writing; ring = ring->_next) {
+    writing = ring->isWriting();
+  }
+  return writing;
 }

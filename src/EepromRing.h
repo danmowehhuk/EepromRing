@@ -76,6 +76,11 @@ class EepromRing {
     //   saltCrc - the CRC state after the salt's bytes
     void begin(uint32_t saltCrc);
 
+    // Writes the next byte of the entry in flight, if the EEPROM is ready.
+    // The entry becomes the newest once its last byte is written.
+    void poll();
+
+    bool isWriting() const;
     uint8_t getEntrySize() const;
     uint16_t toSlotAddress(uint8_t slot) const;
 
