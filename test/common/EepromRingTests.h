@@ -1,6 +1,7 @@
 #ifndef EEPROM_RING_TESTS_H
 #define EEPROM_RING_TESTS_H
 
+#include <stdlib.h>
 #include <string.h>
 #include <TestTool.h>
 #include <EepromRings.h>
@@ -111,6 +112,29 @@ namespace {
     return reads(ring, value);
   }
 
+  // Fills the heap with blocks, each holding a pointer to the one before,
+  // so the next allocation fails. Returns the last block, for freeHeap().
+  void* fillHeap() {
+    void* blocks = nullptr;
+    for (uint16_t size = 256; size >= sizeof(void*); size /= 2) {
+      void* block = malloc(size);
+      while (block) {
+        *static_cast<void**>(block) = blocks;
+        blocks = block;
+        block = malloc(size);
+      }
+    }
+    return blocks;
+  }
+
+  void freeHeap(void* blocks) {
+    while (blocks) {
+      void* next = *static_cast<void**>(blocks);
+      free(blocks);
+      blocks = next;
+    }
+  }
+
   void testBadConfigsRefused(TestInvocation* t) {
     t->setName(F("Bad configs are refused"));
     EepromRings rings(BASE);
@@ -156,6 +180,32 @@ namespace {
     fillRegion(BASE, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
     EepromRings rings(BASE);
     t->verify(rings.newRing(1, 4) == nullptr, F("1 slot should be refused"));
+    EepromRing* ring = rings.newRing(2, 4);
+    writeEntry(BASE, "", 0, 5);
+    rings.begin();
+    t->verify(reads(ring, 5), F("the next ring should start at the start address"));
+  }
+
+  void testOutOfMemoryRefused(TestInvocation* t) {
+    t->setName(F("newRing() out of memory is refused"));
+    fillRegion(BASE, 2 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    // Once freed, a hole that fits a ring but not a large buffer.
+    void* hole = malloc(sizeof(EepromRing));
+    void* blocks = fillHeap();
+    EepromRing* noRing = rings.newRing(2, 4);
+    free(hole);
+    EepromRing* noBuffer = rings.newRing(2, EepromRings::MAX_CONTENT_SIZE);
+    // Only fits if newRing() deleted the ring whose buffer failed.
+    void* holeAgain = malloc(sizeof(EepromRing));
+    bool ringDeleted = holeAgain != nullptr;
+    free(holeAgain);
+    freeHeap(blocks);
+    t->verify(hole != nullptr, F("the hole should be allocated"));
+    t->verify(noRing == nullptr, F("no memory for the ring: should be refused"));
+    t->verify(noBuffer == nullptr, F("no memory for the buffer: should be refused"));
+    t->verify(ringDeleted, F("the ring whose buffer failed should be deleted"));
+    t->verify(rings.getUsedBytes() == 0, F("refused rings should take no space"));
     EepromRing* ring = rings.newRing(2, 4);
     writeEntry(BASE, "", 0, 5);
     rings.begin();
@@ -484,6 +534,30 @@ namespace {
     t->verify(reads(ring, 3), F("salt B should read its own entry"));
   }
 
+  void testSwitchBackReadsOlderEntry(TestInvocation* t) {
+    t->setName(F("Switching salts back can read an older entry"));
+    fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(3, 4);
+    rings.begin("A");
+    bool finished = true;
+    for (uint32_t value = 1; value <= 4 && finished; value++) {
+      finished = writeAndFinish(rings, ring, value);
+    }
+    t->verify(finished, F("salt A's writes should finish"));
+    // A's newest entry, 4, is in slot 0. B has no entries, so its first
+    // goes in slot 0, over it.
+    rings.begin("B");
+    t->verify(writeAndFinish(rings, ring, 100), F("salt B's write should finish"));
+    uint32_t slot0Content = 0;
+    for (uint8_t i = 0; i < sizeof(slot0Content); i++) {
+      slot0Content |= static_cast<uint32_t>(EepromAccess::read(BASE + sizeof(uint32_t) + i)) << (8 * i);
+    }
+    t->verify(slot0Content == 100, F("salt B's first entry should go in slot 0"));
+    rings.begin("A");
+    t->verify(reads(ring, 3), F("salt A should read its older entry, 3"));
+  }
+
   void testBeginDropsWriteInFlight(TestInvocation* t) {
     t->setName(F("begin() drops a write in flight"));
     fillRegion(BASE, 3 * ENTRY_SIZE_4, EEPROM_ERASED_FOR_TESTS);
@@ -562,12 +636,43 @@ namespace {
     t->verify(*max == 247, F("MAX_CONTENT_SIZE should be 247"));
   }
 
+  void testMaxContentReadsBack(TestInvocation* t) {
+    t->setName(F("MAX_CONTENT_SIZE entries read back"));
+    const uint8_t size = EepromRings::MAX_CONTENT_SIZE;
+    const uint8_t entrySize = size + ENTRY_OVERHEAD;
+    fillRegion(BASE, 2 * entrySize, EEPROM_ERASED_FOR_TESTS);
+    uint8_t content[EepromRings::MAX_CONTENT_SIZE];
+    {
+      EepromRings rings(BASE);
+      EepromRing* ring = rings.newRing(2, size);
+      rings.begin();
+      bool finished = ring != nullptr;
+      // Three writes, so the ring wraps.
+      for (uint8_t value = 1; value <= 3 && finished; value++) {
+        for (uint8_t i = 0; i < size; i++) {
+          content[i] = i + value;
+        }
+        finished = ring->write(content);
+        pollBytes(rings, entrySize);
+        finished = finished && !rings.isWriting();
+      }
+      t->verify(finished, F("each write should finish"));
+    }
+    EepromRings rings(BASE);
+    EepromRing* ring = rings.newRing(2, size);
+    rings.begin();
+    uint8_t got[EepromRings::MAX_CONTENT_SIZE];
+    memset(got, 0, size);
+    t->verify(ring && ring->read(got) && memcmp(got, content, size) == 0, F("expected the last write after a reboot"));
+  }
+
   void runEepromRingTests() {
     TestFunction tests[] = {
       testBadConfigsRefused,
       testCrc32CheckValue,
       testRingsBackToBack,
       testRefusedRingTakesNoSpace,
+      testOutOfMemoryRefused,
       testNewRingAfterBeginRefused,
       testReadBeforeBeginRefused,
       testErasedRingReadsNothing,
@@ -593,11 +698,13 @@ namespace {
       testRestartedWriteKeepsOnlyNew,
       testTwoRingsPolledTogether,
       testBeginAgainWithOtherSalt,
+      testSwitchBackReadsOlderEntry,
       testBeginDropsWriteInFlight,
       testPollBeforeBeginHarmless,
       testWriteRingEndingAtLastByte,
       testRingsTakeTurns,
-      testMaxContentSizeHasAddress
+      testMaxContentSizeHasAddress,
+      testMaxContentReadsBack
     };
     runTestSuiteShowMem(tests);
   }

@@ -41,6 +41,10 @@ class EepromRings {
 
     // Finds each ring's newest entry under the salt. Call it again with
     // another salt to switch; that drops any write still in flight.
+    // Salts share a ring's slots, and a salt with no entries starts at
+    // slot 0, whatever it holds. So a salt's first write can overwrite
+    // another salt's newest entry, and switching back to that salt then
+    // reads an older entry of its own, or nothing.
     // Params:
     //   salt - mixed into every entry's CRC, so entries written under
     //          another salt can't be read; nullptr counts as "". Only read

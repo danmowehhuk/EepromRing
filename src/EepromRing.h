@@ -16,7 +16,9 @@ class EepromRing {
     EepromRing& operator=(EepromRing&&) = delete;
 
     // Reads the content of the newest entry. An entry still being written
-    // isn't read; the one before it is.
+    // isn't read; the one before it is. Waits for a byte that
+    // EepromRings::poll() started writing, up to about 3.4 ms, so read once
+    // and keep the content rather than reading every loop.
     // Params:
     //   content - a buffer of the ring's contentSize bytes; filled with the
     //             newest entry's content, or left as it was if this returns
