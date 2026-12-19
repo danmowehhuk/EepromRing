@@ -6,10 +6,8 @@
 #ifndef NO_ARDUINO
 #include <EEPROM.h>
 #include <avr/eeprom.h>
-#elif defined(HAL_AVR)
-#include <BareMetalHAL.h>
 #else
-#error "EepromRing needs the Arduino core, or NO_ARDUINO with HAL_AVR"
+#include <BareMetalHAL.h>
 #endif
 
 namespace eepromring {
