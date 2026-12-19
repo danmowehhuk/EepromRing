@@ -51,12 +51,49 @@ void loop() {
   3.4 ms a byte). `read()` returns the previous entry until the new one's
   last byte is written; `isWriting()` is false once every ring is done. A
   write while one is in flight starts over with the new content.
+- `read()` and `begin()` wait for a byte that `poll()` started writing, up
+  to about 3.4 ms, so read once and keep the value rather than reading
+  every loop.
 - Each entry is `[sequence number][content][CRC-32]`. A write cut short by
   power loss fails its CRC, so `read()` returns the entry before it.
 - A **salt** passed to `begin()` is mixed into every entry's CRC. Entries
   written under another salt can't be read, so the salt can tie the stored
   entries to something else, such as a removable storage device's id. Call
   `begin()` again to switch salts; it drops a write still in flight.
+  Salts share a ring's slots, and a salt with no entries starts at slot 0,
+  whatever it holds. So a salt's first write can overwrite another salt's
+  newest entry, and switching back to that salt then reads an older entry
+  of its own, or nothing.
 - Entries don't record which ring wrote them. If you change the rings'
   layout (their order, slots or content sizes), change the salt too, or a
   ring may read an entry another ring wrote where its slots now sit.
+
+## Wear and memory
+
+- EEPROM cells last about 100,000 writes. Each slot takes one write in
+  every `slots` writes, so a ring lasts about `slots` × 100,000 writes.
+  Size `slots` for how often you write and how long the ring must last.
+- A write that arrives while another is in flight restarts in the same
+  slot, rewriting the bytes that changed, and nothing is stored until a
+  write runs to the end. An entry takes about `(contentSize + 8)` × 3.4 ms,
+  so writes coming faster than that wear one slot, and if they never stop,
+  none is stored.
+- RAM: about 25 bytes per ring, with the heap's overhead, plus a buffer of one entry
+  (`contentSize + 8` bytes), allocated by `newRing()`.
+
+## Building
+
+- **Arduino**: install the library and include `EepromRings.h`. It uses
+  the core's EEPROM library. AVR boards only.
+- **Bare AVR** (`-DNO_ARDUINO -DHAL_AVR`): compile and link this
+  library's `src/` and [BareMetalHAL](https://github.com/danmowehhuk/BareMetalHAL)'s
+  `src/avr/` (which provides `new` and `delete`), with BareMetalHAL's
+  `src/` on the include path. `examples/basic-avr/build.sh` shows a
+  complete build.
+
+## Examples and tests
+
+- `examples/basic` and `examples/basic-avr` count boots in a ring.
+- `test/test-suite` (arduino-cli) and `test/test-suite-avr` (avr-g++) run
+  the same TestTool tests, from `test/common/`. Build either with
+  `./build.sh -s` and run it in SimulIDE with `sim/default.sim2`.

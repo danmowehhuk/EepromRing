@@ -12,8 +12,8 @@
 // The rings live as long as the EepromRings that made them.
 class EepromRings {
   public:
-    // An entry's size, content plus 8 bytes, fits in a uint8_t.
-    static const uint8_t MAX_CONTENT_SIZE = 247;
+    // So an entry's size, content plus its overhead, fits in a uint8_t.
+    static const uint8_t MAX_CONTENT_SIZE = 0xFF - EepromRing::ENTRY_OVERHEAD;
 
     // Params:
     //   startAddress - where the first ring starts
@@ -41,6 +41,10 @@ class EepromRings {
 
     // Finds each ring's newest entry under the salt. Call it again with
     // another salt to switch; that drops any write still in flight.
+    // Salts share a ring's slots, and a salt with no entries starts at
+    // slot 0, whatever it holds. So a salt's first write can overwrite
+    // another salt's newest entry, and switching back to that salt then
+    // reads an older entry of its own, or nothing.
     // Params:
     //   salt - mixed into every entry's CRC, so entries written under
     //          another salt can't be read; nullptr counts as "". Only read
@@ -53,6 +57,17 @@ class EepromRings {
 
     // Returns true while any ring's entry is still being written.
     bool isWriting() const;
+
+  private:
+    static const uint8_t MIN_SLOTS = 2;
+
+    uint16_t _startAddress;
+    uint16_t _usedBytes = 0;
+    EepromRing* _first = nullptr;
+    EepromRing* _last = nullptr;
+    // The ring poll() offers the next byte to first, so rings take turns.
+    EepromRing* _nextToPoll = nullptr;
+    bool _begun = false;
 };
 
 #endif
