@@ -1,0 +1,58 @@
+#ifndef EEPROM_RINGS_H
+#define EEPROM_RINGS_H
+
+#include <stdint.h>
+#include "EepromRing.h"
+
+// Lays out rings of entries in EEPROM, one after another, and drives their
+// writes. Each ring spreads its writes over its slots, and a write cut short
+// by power loss leaves the entry before it readable.
+//
+// Make every ring with newRing(), then call begin(), then poll() every loop.
+// The rings live as long as the EepromRings that made them.
+class EepromRings {
+  public:
+    // An entry's size, content plus 8 bytes, fits in a uint8_t.
+    static const uint8_t MAX_CONTENT_SIZE = 247;
+
+    // Params:
+    //   startAddress - where the first ring starts
+    explicit EepromRings(uint16_t startAddress = 0);
+
+    ~EepromRings();
+
+    EepromRings(const EepromRings&) = delete;
+    EepromRings& operator=(const EepromRings&) = delete;
+    EepromRings(EepromRings&&) = delete;
+    EepromRings& operator=(EepromRings&&) = delete;
+
+    // Places a ring right after the previous one. It takes
+    // slots * (contentSize + 8) bytes of EEPROM.
+    // Params:
+    //   slots       - at least 2; the ring lasts slots times longer than one
+    //                 slot would
+    //   contentSize - 1 to MAX_CONTENT_SIZE bytes, the same for every entry
+    // Returns the ring, or nullptr if a param is out of range, the ring
+    // doesn't fit in EEPROM, begin() was already called, or memory ran out.
+    EepromRing* newRing(uint8_t slots, uint8_t contentSize);
+
+    // Returns how many bytes of EEPROM the rings take, from startAddress.
+    uint16_t getUsedBytes() const;
+
+    // Finds each ring's newest entry under the salt. Call it again with
+    // another salt to switch; that drops any write still in flight.
+    // Params:
+    //   salt - mixed into every entry's CRC, so entries written under
+    //          another salt can't be read; nullptr counts as "". Only read
+    //          during this call, so it needn't outlive it.
+    void begin(const char* salt = "");
+
+    // Writes the next byte of a ring's entry if the EEPROM is ready. Call it
+    // every loop.
+    void poll();
+
+    // Returns true while any ring's entry is still being written.
+    bool isWriting() const;
+};
+
+#endif
